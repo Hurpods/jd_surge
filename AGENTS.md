@@ -59,6 +59,11 @@ string through `http.script[].argument`. `readArgumentConfig()` parses it; `getC
 the client secret. Surge/QX never set `$argument` for the main script. Stash's `$persistentStore.read` returns `undefined`
 for missing keys (Surge returns `null`); both are handled.
 
+**JD rotates `pt_key` during app startup.** The app can fire several `startup` calls within ~1s, each carrying a different
+`pt_key`; the earlier one may already be superseded. Every valid capture is written to `jd_cookie_latest_{ptPin}`, and the
+lock holder waits `SYNC_SETTLE_MS` (1.5s), then syncs the **latest stored value**. If another capture lands during the
+sync, it runs one more round. Do not revert to syncing the request's own cookie: that reintroduces stale-token writes.
+
 **All accounts share the name `JD_COOKIE`.** There is no `JD_COOKIE_2`/`_3`. Identity is the `pt_pin` parsed out of the env
 `value` (`extractPtPinFromEnv`).
 
@@ -92,8 +97,9 @@ proxy can kill the script mid-flight; without it a crashed run would wedge the a
 every `/client.action` call (JD app launch fires many concurrently), so this path is exercised constantly.
 
 **Timeout budgets must nest.** `REQUEST_TIMEOUT` (6s, `jd_cookie_sync.js`) must stay well under the sgmodule's `timeout=20`,
-because a full sync is up to 5 serial round-trips (token → query → add → enable → delete). If the module timeout is raised
-or lowered, re-check the internal timeout and `SYNC_LOCK_TTL`.
+because a full sync is up to 5 serial round-trips (token → query → add → enable → delete) plus the `SYNC_SETTLE_MS`
+(1.5s) startup-merge wait. A capture arriving mid-sync can trigger one extra round. If the module timeout is raised or
+lowered, re-check the internal timeout and `SYNC_LOCK_TTL`.
 
 ## Runtime constraints
 
@@ -119,7 +125,7 @@ or lowered, re-check the internal timeout and `SYNC_LOCK_TTL`.
 
 Config: `ql_url`, `ql_client_id`, `ql_client_secret`, `jd_strip_app_open`.
 Stash override arguments are mirrored into these same keys on the first run (so `config_helper.js` sees them).
-Per-account cache: `jd_cookie_cache_{ptPin}`, `jd_cookie_syncing_{ptPin}` (lock).
+Per-account cache: `jd_cookie_cache_{ptPin}` (last synced), `jd_cookie_latest_{ptPin}` (latest captured), `jd_cookie_syncing_{ptPin}` (lock).
 
 `jd_strip_app_open` is opt-in and defaults to off. Since 2026-09 JD prefixes `pt_key` with `app_open`
 (`app_openAAJqskN7...`). The default keeps the captured value verbatim — it is the exact credential JD's servers just

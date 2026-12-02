@@ -59,8 +59,8 @@ http:
       argument: '{"qlUrl":${args.ql_url|json},"clientId":${args.ql_client_id|json},"clientSecret":${args.ql_client_secret|json},"stripAppOpen":${args.strip_app_open|json}}'
 
 # ============= 脚本来源 =============
-# 每小时检查一次脚本更新；provider 名字用于 Stash 的脚本缓存，保持稳定即可。
+# 每 5 分钟检查一次脚本更新；provider 名字用于 Stash 的脚本缓存，保持稳定即可。
 script-providers:
   jd_cookie_sync:
     url: https://raw.githubusercontent.com/Hurpods/jd_surge/main/jd_cookie_sync.js
-    interval: 3600
+    interval: 300

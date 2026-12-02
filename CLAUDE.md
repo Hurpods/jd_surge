@@ -18,7 +18,7 @@ This is a personal fork (`Hurpods/jd_surge`) of a proxy automation project for S
 
 1. **Cookie Capture**: The proxy client intercepts JD API requests (via MITM) matching `^https?://api\.m\.jd\.com/client\.action` (path only — `functionId` moved into the POST body in 2026-09)
 2. **Cookie Extraction**: Extract `pt_key` and `pt_pin` from Cookie header
-3. **Cache Management**: Compare the captured cookie with `jd_cookie_cache_{ptPin}`. Changed or missing cache → sync immediately; unchanged → log `Cookie 未变化，保持青龙现有值` and exit without contacting Qinglong.
+3. **Cache Management**: Every valid capture is stored as `jd_cookie_latest_{ptPin}`. JD rotates `pt_key` during startup, so the sync waits `SYNC_SETTLE_MS` (1.5s) and syncs the latest stored value; a capture arriving during the sync triggers one more round. If the latest equals `jd_cookie_cache_{ptPin}`, log `Cookie 未变化，保持青龙现有值` and exit without contacting Qinglong.
 4. **Qinglong Sync**: Authenticate with Qinglong API → Query existing env vars → Add the new `JD_COOKIE` → Enable it (`PUT /open/envs/enable`) → Delete stale duplicates
 5. **Multi-Account Support**: Multiple JD accounts identified by `pt_pin`, all stored as `JD_COOKIE` (not numbered)
 
@@ -32,7 +32,7 @@ This is a personal fork (`Hurpods/jd_surge`) of a proxy automation project for S
 #### Configuration Management
 - **Storage**: Uses the proxy client's `$persistentStore` for persistence
 - **Keys**: `ql_url`, `ql_client_id`, `ql_client_secret`, `jd_strip_app_open`
-- **Cache Keys**: `jd_cookie_cache_{ptPin}`, `jd_cookie_syncing_{ptPin}`
+- **Cache Keys**: `jd_cookie_cache_{ptPin}`, `jd_cookie_latest_{ptPin}`, `jd_cookie_syncing_{ptPin}`
 
 #### Stash Adaptation
 
