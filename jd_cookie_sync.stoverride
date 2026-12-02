@@ -42,14 +42,12 @@ arguments:
     default: false
 
 http:
-  # 只有 api.m.jd.com 的 HTTPS 请求需要解密
   mitm:
     - api.m.jd.com
 
   script:
     # 京东 2026-09 起把 functionId 从 URL 挪进了 POST 请求体，URL 只剩
     # /client.action?，所以匹配路径本身，由脚本内部用 UA + Cookie 二次过滤。
-    # 这条正则必须与 jd_cookie_sync.sgmodule / jd_cookie_sync.snippet 保持一致。
     - name: jd_cookie_sync
       match: '^https?://api\.m\.jd\.com/client\.action'
       type: request
@@ -58,9 +56,7 @@ http:
       # 覆写参数以 JSON 注入脚本；|json 负责给字符串加引号并转义
       argument: '{"qlUrl":${args.ql_url|json},"clientId":${args.ql_client_id|json},"clientSecret":${args.ql_client_secret|json},"stripAppOpen":${args.strip_app_open|json}}'
 
-# ============= 脚本来源 =============
-# 每 5 分钟检查一次脚本更新；provider 名字用于 Stash 的脚本缓存，保持稳定即可。
 script-providers:
   jd_cookie_sync:
     url: https://raw.githubusercontent.com/Hurpods/jd_surge/main/jd_cookie_sync.js
-    interval: 300
+    interval: 86400
