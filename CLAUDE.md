@@ -18,7 +18,7 @@ This is a personal fork (`Hurpods/jd_surge`) of a proxy automation project for S
 
 1. **Cookie Capture**: The proxy client intercepts JD API requests (via MITM) matching `^https?://api\.m\.jd\.com/client\.action` (path only — `functionId` moved into the POST body in 2026-09)
 2. **Cookie Extraction**: Extract `pt_key` and `pt_pin` from Cookie header
-3. **Cache Management**: Every valid capture is stored as `jd_cookie_latest_{ptPin}`. JD rotates `pt_key` during startup, so the sync waits `SYNC_SETTLE_MS` (1.5s) and syncs the latest stored value; a capture arriving during the sync triggers one more round. If the latest equals `jd_cookie_cache_{ptPin}`, log `Cookie 未变化，保持青龙现有值` and exit without contacting Qinglong.
+3. **Cache Management**: Every valid capture is stored as `jd_cookie_latest_{ptPin}`. JD rotates `pt_key` during startup, so the sync waits `SYNC_SETTLE_MS` (1.5s) and syncs the latest stored value; a capture arriving during the sync triggers one more round. If the latest equals `jd_cookie_cache_{ptPin}`, log `-> Cookie 未变化` and exit without contacting Qinglong.
 4. **Qinglong Sync**: Authenticate with Qinglong API → Query existing env vars → Add the new `JD_COOKIE` → Enable it (`PUT /open/envs/enable`) → Delete stale duplicates
 5. **Multi-Account Support**: Multiple JD accounts identified by `pt_pin`, all stored as `JD_COOKIE` (not numbered)
 
@@ -83,12 +83,13 @@ $done()
 
 ### Debugging
 
-Enable detailed logging by checking proxy logs during JD app usage. Look for:
-- `➕ 首次同步` - No local cache yet
-- `⏭️ Cookie 未变化，保持青龙现有值` - Unchanged cookie skipped without contacting Qinglong
-- `🔄 Cookie 值已变化` - Cookie changed, syncing
-- `✅ 已启用环境变量` - Qinglong enable call succeeded
-- API request/response logs with `🔍` prefix
+Each request prints exactly one result line. Look for:
+- `-> Cookie 未变化` - Unchanged cookie skipped without contacting Qinglong
+- `-> Cookie 同步成功` - New cookie written and enabled
+- `-> Cookie 无需更新` - Qinglong already had the same value
+- `-> Cookie 值已存在` - Qinglong rejected the value as a duplicate
+- `-> Cookie 同步失败: ...` - Qinglong/API failure
+- `-> pt_key or pt_pin not found` / `-> Guest cookie detected` - Skipped request
 
 ## Code Conventions
 

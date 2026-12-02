@@ -3,7 +3,13 @@
  * 帮助用户快速配置青龙面板连接信息
  */
 
+// 只输出通知结果，不打印 Env 的启动/结束和通知回显
+const _consoleLog = console.log;
+console.log = () => {};
 const $ = new Env('JD Config Helper');
+console.log = _consoleLog;
+$.isMuteLog = true;
+$.done = () => $done({});
 
 // 必须定义在主 IIFE 之前：httpRequest 会在 IIFE 同步执行阶段被调用，放到文件底部会触发 TDZ 报错
 const REQUEST_TIMEOUT = 6000;
@@ -147,10 +153,8 @@ function clearConfig() {
                 report('未知操作', `不支持的操作: ${action}\n\n支持的操作: smart-check, clear`);
         }
     } catch (error) {
-        console.log('远程脚本执行失败');
         report('❌ 配置错误', `错误信息: ${error.message || error}`);
     } finally {
-        console.log('远程脚本执行结束');
         $.done();
     }
 })();

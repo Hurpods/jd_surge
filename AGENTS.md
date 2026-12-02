@@ -117,9 +117,9 @@ lowered, re-check the internal timeout and `SYNC_LOCK_TTL`.
    the cookie-bearing requests.
 2. Guest cookies rejected: `pt_key` starting with `fake_`, or `pt_pin` equal to `guest`.
 3. Unchanged cookie: `shouldUpdate` compares the captured cookie with `jd_cookie_cache_{ptPin}`. If equal, log
-   `Cookie 未变化，保持青龙现有值` and exit without any Qinglong request. A changed cookie or a missing cache syncs
-   immediately. There is no interval and no manual force path — a manually deleted/edited Qinglong env is only rewritten
-   after the cookie changes.
+   `-> Cookie 未变化` and exit without any Qinglong request. A changed cookie or a missing cache syncs immediately.
+   There is no interval and no manual force path — a manually deleted/edited Qinglong env is only rewritten after the
+   cookie changes.
 
 ## Storage keys
 
@@ -134,6 +134,10 @@ accepted; stripping it is only for users whose downstream sign-in scripts only a
 ## Conventions
 
 - Chinese for user-facing strings, log messages, and commit subjects (`fix:` / `feat:` / `refactor:` prefixes, Chinese body).
+- Logs are **one line per request**: `-> <result>` (e.g. `-> Cookie 未变化`, `-> Cookie 同步成功`,
+  `-> pt_key or pt_pin not found`). Use `logResult()`; do not add Env start/end, config-source, merge, or notification
+  echo lines. `$.isMuteLog = true` and the `$.done` override keep the adapter quiet.
 - Secrets are masked in any UI output (`maskString`); never log a raw `pt_key`, `client_secret`, or full cookie.
-- API helpers return `{ success, message }` objects and log the failure themselves rather than throwing.
-- User-facing alerts go through `$.msg(title, subtitle, body)`.
+- API helpers return `{ success, message }` objects rather than throwing; the caller turns the failure into the
+  single result line.
+- User-facing alerts go through `$.msg(title, subtitle, body)`; these notifications are separate from the log line.

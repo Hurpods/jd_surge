@@ -3,7 +3,20 @@
  * 自动抓取京东 Cookie 并同步到青龙面板
  */
 
+// Env 适配器默认会打印启动/结束和通知回显；这里只保留每个请求的一行结果。
+const _consoleLog = console.log;
+console.log = () => {};
 const $ = new Env('JD Cookie Sync');
+console.log = _consoleLog;
+$.isMuteLog = true;
+$.done = () => $done({});
+
+/**
+ * 每个请求只输出一行处理结果
+ */
+function logResult(message) {
+    console.log(`-> ${message}`);
+}
 
 // ============= 常量定义 =============
 
@@ -44,7 +57,6 @@ function readArgumentConfig() {
         return parsed && typeof parsed === 'object' ? parsed : null;
     } catch (error) {
         // 不打印 $argument 内容——其中包含 client_secret
-        $.log(`⚠️ 覆写参数解析失败，回落到持久化存储: ${error.message || error}`);
         return null;
     }
 }
@@ -88,7 +100,6 @@ function getConfig() {
     };
 
     if (arg) {
-        $.log('📋 配置来源: Stash 覆写参数');
         persistArgumentConfig(config);
     }
 
@@ -138,7 +149,7 @@ function extractCookie(headers, config) {
     const ptPinMatch = cookieHeader.match(/pt_pin=([^;]+)/);
 
     if (!ptKeyMatch || !ptPinMatch) {
-        return { valid: false, message: 'pt_key or pt_pin not found in cookie' };
+        return { valid: false, message: 'pt_key or pt_pin not found' };
     }
 
     let ptKey = ptKeyMatch[1];
@@ -149,7 +160,7 @@ function extractCookie(headers, config) {
     }
 
     if (ptKey.startsWith('fake_') || ptPin.toLowerCase() === 'guest') {
-        return { valid: false, message: 'Guest cookie detected, skipping sync' };
+        return { valid: false, message: 'Guest cookie detected' };
     }
 
     // 默认保留抓到的原值——那是京东服务器刚刚接受过的完整凭证。
@@ -159,7 +170,6 @@ function extractCookie(headers, config) {
         if (ptKey.length < 10) {
             return { valid: false, message: 'Invalid cookie format' };
         }
-        $.log(`🧹 已去除 pt_key 的 ${APP_OPEN_PREFIX} 前缀`);
     }
 
     return {
@@ -205,16 +215,13 @@ function shouldUpdate(ptPin, currentCookie) {
     const cachedCookie = $.getval(getCacheKeys(ptPin).cookie);
 
     if (!cachedCookie) {
-        $.log(`➕ 首次同步 [${ptPin}]`);
         return { should: true, reason: 'first_sync' };
     }
 
     if (cachedCookie !== currentCookie) {
-        $.log(`🔄 Cookie 值已变化，准备同步 [${ptPin}]`);
         return { should: true, reason: 'cookie_changed' };
     }
 
-    $.log(`⏭️ Cookie 未变化，保持青龙现有值 [${ptPin}]`);
     return { should: false, reason: 'unchanged' };
 }
 
@@ -337,10 +344,8 @@ async function getQinglongToken(config) {
             return { success: true, token: body.data.token };
         }
 
-        $.log(`❌ 获取 Token 失败 [${body.code}]: ${body.message || 'Unknown error'}`);
         return { success: false, message: body.message || 'Failed to get token' };
     } catch (error) {
-        $.log(`❌ 获取 Token 异常: ${error.message || error}`);
         return { success: false, message: error.message || String(error) };
     }
 }
@@ -356,10 +361,8 @@ async function getEnvList(config, token) {
             return { success: true, data: body.data };
         }
 
-        $.log(`❌ 查询环境变量失败 [${body.code}]: ${body.message || 'Unknown error'}`);
         return { success: false, message: body.message || 'Failed to get env list' };
     } catch (error) {
-        $.log(`❌ 查询环境变量异常: ${error.message || error}`);
         return { success: false, message: error.message || String(error) };
     }
 }
@@ -378,10 +381,8 @@ async function deleteEnv(config, token, envId) {
             return { success: true };
         }
 
-        $.log(`⚠️ 删除环境变量失败 [${body.code}] (ID=${envId}): ${body.message || 'Unknown error'}`);
         return { success: false, message: body.message || 'Failed to delete env' };
     } catch (error) {
-        $.log(`⚠️ 删除环境变量异常 (ID=${envId}): ${error.message || error}`);
         return { success: false, message: error.message || String(error) };
     }
 }
@@ -413,10 +414,8 @@ async function addEnv(config, token, name, value, remarks) {
             return { success: true, isDuplicate: true };
         }
 
-        $.log(`❌ 新增环境变量失败 [${body.code}]: ${body.message || 'Unknown error'}`);
         return { success: false, message: body.message || 'Failed to add env' };
     } catch (error) {
-        $.log(`❌ 新增环境变量异常: ${error.message || error}`);
         return { success: false, message: error.message || String(error) };
     }
 }
@@ -458,14 +457,11 @@ async function enableEnvs(config, token, envIds) {
         });
 
         if (body.code === 200) {
-            $.log(`✅ 已启用环境变量 ID=${ids.join(',')}`);
             return { success: true };
         }
 
-        $.log(`⚠️ 启用环境变量失败 [${body.code}] (ID=${ids.join(',')}): ${body.message || 'Unknown error'}`);
         return { success: false, message: body.message || 'Failed to enable env' };
     } catch (error) {
-        $.log(`⚠️ 启用环境变量异常 (ID=${ids.join(',')}): ${error.message || error}`);
         return { success: false, message: error.message || String(error) };
     }
 }
@@ -496,8 +492,7 @@ async function addAndEnableEnv(config, token, cookie, ptPin) {
     }
 
     if (ids.length === 0) {
-        $.log(`⚠️ 新增成功但未找到环境变量 ID，跳过启用 [${ptPin}]`);
-        return addResult;
+        return { success: false, message: '新增成功但未找到环境变量 ID，无法启用' };
     }
 
     const enableResult = await enableEnvs(config, token, ids);
@@ -538,13 +533,9 @@ function getEnvId(env) {
  */
 async function deleteEnvsExcept(config, token, envs, excludeId) {
     const targets = envs.filter(env => getEnvId(env) !== excludeId);
-    const results = await Promise.all(
+    await Promise.all(
         targets.map(env => deleteEnv(config, token, getEnvId(env)))
     );
-    const failed = targets.filter((_, i) => !results[i].success);
-    if (failed.length > 0) {
-        $.log(`⚠️ 清理重复失败 (${failed.length}): ID=${failed.map(e => getEnvId(e)).join(',')}`);
-    }
 }
 
 /**
@@ -555,9 +546,6 @@ async function deleteAllEnvs(config, token, envs) {
         envs.map(env => deleteEnv(config, token, getEnvId(env)))
     );
     const failed = envs.filter((_, i) => !results[i].success);
-    if (failed.length > 0) {
-        $.log(`⚠️ 删除失败 (${failed.length}/${envs.length}): ID=${failed.map(e => getEnvId(e)).join(',')}`);
-    }
     return failed.length === 0;
 }
 
@@ -577,7 +565,6 @@ async function handleExistingEnvs(config, token, existingEnvs, cookie, ptPin) {
         }
 
         if (existingEnvs.length > 1) {
-            $.log(`🧹 清理 ${existingEnvs.length - 1} 个重复环境变量 [${ptPin}]`);
             await deleteEnvsExcept(config, token, existingEnvs, getEnvId(exactMatch));
         }
 
@@ -586,17 +573,14 @@ async function handleExistingEnvs(config, token, existingEnvs, cookie, ptPin) {
 
     // 没有值匹配：先新增并启用，再删除旧的
     // 顺序不可颠倒——先删后加时，脚本若在两步之间被终止会导致 JD_COOKIE 彻底丢失
-    $.log(`🔄 Cookie 已变化，更新中 [${ptPin}]`);
     const addResult = await addAndEnableEnv(config, token, cookie, ptPin);
 
     if (!addResult.success) {
-        $.log(`⚠️ 新增或启用失败，保留旧环境变量等待重试 [${ptPin}]`);
         return addResult;
     }
 
     // isDuplicate 表示新值已被别处占用，本次并未真正写入 JD_COOKIE，删除旧的会导致该账号无变量可用
     if (addResult.isDuplicate) {
-        $.log(`⚠️ 新值已存在于其他环境变量，跳过清理 [${ptPin}]`);
         return addResult;
     }
 
@@ -619,7 +603,6 @@ async function performSync(cookie, ptPin, config, token) {
         return handleExistingEnvs(config, token, existingEnvs, cookie, ptPin);
     }
 
-    $.log(`➕ 新增账号 [${ptPin}]`);
     return addAndEnableEnv(config, token, cookie, ptPin);
 }
 
@@ -635,19 +618,21 @@ async function syncToQinglong(cookie, ptPin, config = getConfig()) {
     // Cookie 没变化时直接跳过，保持青龙现有值
     const updateCheck = shouldUpdate(ptPin, latest);
     if (!updateCheck.should) {
+        logResult('Cookie 未变化');
         return;
     }
 
     // 检查配置
     const configCheck = validateConfig(config);
     if (!configCheck.valid) {
+        logResult(configCheck.message.split('\n')[0].replace('⚠️ ', ''));
         $.msg('JD Cookie Sync', '配置错误', configCheck.message);
         return;
     }
 
     // 抢占同步锁，避免并发触发时互相覆盖/删除对方刚写入的变量
     if (!acquireSyncLock(ptPin)) {
-        $.log(`⏭️ 同步进行中，最新 Cookie 已记录，稍后合并 [${ptPin}]`);
+        logResult('同步进行中，已记录最新 Cookie');
         return;
     }
 
@@ -657,23 +642,21 @@ async function syncToQinglong(cookie, ptPin, config = getConfig()) {
 
         latest = getLatestCookie(ptPin, cookie);
         if ($.getval(getCacheKeys(ptPin).cookie) === latest) {
-            $.log(`⏭️ Cookie 未变化，保持青龙现有值 [${ptPin}]`);
+            logResult('Cookie 未变化');
             return;
-        }
-        if (latest !== cookie) {
-            $.log(`🔄 已合并等待期间捕获的最新 Cookie [${ptPin}]`);
         }
 
         // 获取 Token
         const tokenResult = await getQinglongToken(config);
         if (!tokenResult.success) {
+            logResult(`获取青龙 Token 失败: ${tokenResult.message}`);
             $.msg('JD Cookie Sync', '获取 Token 失败', tokenResult.message);
             return;
         }
 
         let result = await performSync(latest, ptPin, config, tokenResult.token);
         if (!result.success) {
-            $.log(`❌ 同步失败 [${ptPin}]: ${result.message}`);
+            logResult(`Cookie 同步失败: ${result.message}`);
             $.msg('JD Cookie Sync', '❌ 同步失败', result.message);
             return;
         }
@@ -681,10 +664,9 @@ async function syncToQinglong(cookie, ptPin, config = getConfig()) {
         // 同步期间又捕获到新值：再补一次，确保最终留下的是最新 Cookie
         const after = getLatestCookie(ptPin, latest);
         if (after !== latest) {
-            $.log(`🔁 同步期间又捕获到新 Cookie，继续同步最新值 [${ptPin}]`);
             result = await performSync(after, ptPin, config, tokenResult.token);
             if (!result.success) {
-                $.log(`❌ 同步失败 [${ptPin}]: ${result.message}`);
+                logResult(`Cookie 同步失败: ${result.message}`);
                 $.msg('JD Cookie Sync', '❌ 同步失败', result.message);
                 return;
             }
@@ -693,11 +675,11 @@ async function syncToQinglong(cookie, ptPin, config = getConfig()) {
 
         updateCache(ptPin, latest);
         if (result.noChange) {
-            $.log(`⏭️ 无需更新 [${ptPin}]`);
+            logResult('Cookie 无需更新');
         } else if (result.isDuplicate) {
-            $.log(`⏭️ 值已存在 [${ptPin}]`);
+            logResult('Cookie 值已存在');
         } else {
-            $.log(`✅ 同步成功 [${ptPin}]`);
+            logResult('Cookie 同步成功');
             $.msg('JD Cookie Sync', '✅ 同步成功', `账号: ${ptPin}\n已同步到青龙面板`);
         }
     } finally {
@@ -715,6 +697,7 @@ async function syncToQinglong(cookie, ptPin, config = getConfig()) {
         // 过滤浏览器与第三方客户端
         const userAgent = headers['User-Agent'] || headers['user-agent'] || '';
         if (!JD_APP_UA_RE.test(userAgent)) {
+            logResult('非京东 App 请求');
             $.done({});
             return;
         }
@@ -726,9 +709,7 @@ async function syncToQinglong(cookie, ptPin, config = getConfig()) {
         const cookieResult = extractCookie(headers, config);
 
         if (!cookieResult.valid) {
-            // 只记原因与 functionId，不打印完整 URL / Cookie，避免泄漏凭证
-            const functionId = ($request.url?.match(/[?&]functionId=([^&]+)/) || [])[1] || 'body';
-            $.log(`⏭️ 跳过: ${cookieResult.message} (functionId=${functionId})`);
+            logResult(cookieResult.message);
             $.done({});
             return;
         }
@@ -740,7 +721,7 @@ async function syncToQinglong(cookie, ptPin, config = getConfig()) {
         await syncToQinglong(cookieResult.cookie, cookieResult.ptPin, config);
 
     } catch (error) {
-        $.log(`❌ 脚本执行异常: ${error.message || error}`);
+        logResult(`脚本异常: ${error.message || error}`);
         $.msg('JD Cookie Sync', '脚本执行异常', String(error));
     } finally {
         $.done({});
