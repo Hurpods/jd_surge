@@ -10,9 +10,10 @@
 
 name: JD Cookie Sync to Qinglong
 desc: 自动抓取京东 App Cookie 并同步到青龙面板
+category: 青龙
 author: Hurpods
 homepage: https://github.com/Hurpods/jd_surge
-icon: cart
+icon: https://raw.githubusercontent.com/Hurpods/jd_surge/main/assets/jd-logo.jpg
 version: 1.0.0
 
 # ============= 覆写参数 =============
