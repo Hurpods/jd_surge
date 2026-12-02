@@ -8,16 +8,24 @@ const $ = new Env('JD Config Helper');
 // 必须定义在主 IIFE 之前：httpRequest 会在 IIFE 同步执行阶段被调用，放到文件底部会触发 TDZ 报错
 const REQUEST_TIMEOUT = 6000;
 
+// ============= 输出适配 =============
+
+/**
+ * 输出结果：统一走系统通知
+ */
+function report(title, message) {
+    $.msg('JD Cookie Sync', title, message);
+}
+
 // ============= 配置助手 =============
 
 /**
- * 智能配置检查（合并显示配置、配置向导、测试配置）
+ * 智能配置检查（集中显示配置、配置向导、连接检查）
  */
 async function smartConfigCheck() {
     const qlUrl = $.getval('ql_url');
     const clientId = $.getval('ql_client_id');
     const clientSecret = $.getval('ql_client_secret');
-    const updateInterval = $.getval('ql_update_interval') || '1800';
 
     // 情况1：配置不完整，显示配置向导
     if (!qlUrl || !clientId || !clientSecret) {
@@ -36,12 +44,12 @@ surge:///write-persistent-store?key=ql_client_secret&value=YOUR_SECRET
 
 复制以上链接到 Safari 打开（替换为你的信息）`;
 
-        $.msg('JD Cookie Sync', '配置向导', instructions);
+        report('配置向导', instructions);
         return;
     }
 
-    // 情况2：配置完整，执行测试
-    $.msg('JD Cookie Sync', '正在测试配置', '请稍候...');
+    // 情况2：配置完整，检查连接
+    $.msg('JD Cookie Sync', '正在检查配置', '请稍候...');
 
     // 凭证可能包含 & 或 = 等字符，必须编码后再拼进 query string
     const url = `${qlUrl}/open/auth/token?client_id=${encodeURIComponent(clientId)}&client_secret=${encodeURIComponent(clientSecret)}`;
@@ -58,17 +66,16 @@ surge:///write-persistent-store?key=ql_client_secret&value=YOUR_SECRET
         const body = JSON.parse(response.body);
 
         if (body.code === 200 && body.data && body.data.token) {
-            // 测试成功，显示配置信息
-            const message = `✅ 连接测试成功
+            // 连接正常，显示配置信息
+            const message = `✅ 连接正常
 
 📍 青龙地址: ${qlUrl}
 🔑 Client ID: ${maskString(clientId)}
 🔐 Client Secret: ${maskString(clientSecret)}
-⏰ 更新间隔: ${updateInterval} 秒
 
 一切正常，可以正常使用！`;
 
-            $.msg('JD Cookie Sync', '配置状态', message);
+            report('配置状态', message);
         } else {
             // Token获取失败
             const message = `❌ 连接失败
@@ -81,7 +88,7 @@ surge:///write-persistent-store?key=ql_client_secret&value=YOUR_SECRET
 
 请检查 Client ID 和 Secret 是否正确`;
 
-            $.msg('JD Cookie Sync', '配置错误', message);
+            report('配置错误', message);
         }
     } catch (error) {
         // 网络错误
@@ -93,7 +100,7 @@ surge:///write-persistent-store?key=ql_client_secret&value=YOUR_SECRET
 
 请检查青龙面板地址是否正确且可访问`;
 
-        $.msg('JD Cookie Sync', '配置错误', message);
+        report('配置错误', message);
     }
 }
 
@@ -113,22 +120,8 @@ function clearConfig() {
     $.setval('', 'ql_url');
     $.setval('', 'ql_client_id');
     $.setval('', 'ql_client_secret');
-    $.setval('', 'ql_update_interval');
 
-    $.msg('JD Cookie Sync', '✅ 配置已清除', '所有配置数据已删除，请重新配置');
-}
-
-/**
- * 清除 Cookie 缓存
- * 由于 Surge 无法枚举所有存储键，这里使用全局标志来绕过时间检查
- */
-function clearCookieCache() {
-    // 设置全局标志，让下次同步时绕过时间间隔检查
-    $.setval('true', 'jd_bypass_interval_check');
-
-    const message = `✅ 缓存已重置\n\n现在请：\n1. 访问京东 App 或网页\n2. Cookie 将立即重新抓取并同步\n3. 无需等待时间间隔`;
-
-    $.msg('JD Cookie Sync', '✅ 缓存已清除', message);
+    report('✅ 配置已清除', '所有配置数据已删除，请重新配置');
 }
 
 
@@ -145,21 +138,17 @@ function clearCookieCache() {
             case 'clear':
                 clearConfig();
                 break;
-            case 'clear-cache':
-                clearCookieCache();
-                break;
             // 保留旧的操作以兼容
             case 'show':
             case 'wizard':
-            case 'test':
                 await smartConfigCheck();
                 break;
             default:
-                $.msg('JD Cookie Sync', '未知操作', `不支持的操作: ${action}\n\n支持的操作: smart-check, clear, clear-cache`);
+                report('未知操作', `不支持的操作: ${action}\n\n支持的操作: smart-check, clear`);
         }
     } catch (error) {
         console.log('远程脚本执行失败');
-        $.msg('JD Cookie Sync', '❌ 配置错误', `错误信息: ${error.message || error}`);
+        report('❌ 配置错误', `错误信息: ${error.message || error}`);
     } finally {
         console.log('远程脚本执行结束');
         $.done();

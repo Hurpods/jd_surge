@@ -41,7 +41,7 @@
     };
 
     // ---------- 1. 远端脚本是否可下载 ----------
-    const SCRIPT_URL = 'https://raw.githubusercontent.com/conversun/jd_surge/main/jd_cookie_sync.js';
+    const SCRIPT_URL = 'https://raw.githubusercontent.com/Hurpods/jd_surge/main/jd_cookie_sync.js';
     const got = await fetchText(SCRIPT_URL);
     if (!got.ok) {
         line('❌ 远端脚本【下载失败】: ' + got.error);
@@ -60,7 +60,6 @@
     line('📋 青龙地址: ' + (qlUrl || '(未配置)'));
     line('📋 Client ID: ' + (clientId ? mask(clientId) : '(未配置)'));
     line('📋 Client Secret: ' + (clientSecret ? mask(clientSecret) : '(未配置)'));
-    line('⏰ 更新间隔: ' + (v('ql_update_interval') || '1800(默认30分钟)') + ' 秒');
 
     if (!qlUrl || !clientId || !clientSecret) {
         line('');
@@ -72,13 +71,9 @@
         line('   ⚠️ 配置缺失时脚本照样会抓 cookie，只是同步到青龙会失败——所以这只会表现为"青龙里没有更新"，不会表现为"完全抓不到"。');
     }
 
-    // ---------- 3. 缓存 / 同步锁 / 绕过标志 ----------
-    const bypass = v('jd_bypass_interval_check');
-    const now = Date.now();
-    line('🔁 绕过间隔标志: ' + (bypass === 'true' ? '已设置(下次强制同步)' : '未设置'));
-    line('⚠️ 说明：QX/Surge 的持久化存储不能枚举，所以这里看不到 jd_cookie_cache_xxx / jd_cookie_syncing_xxx 的明细。');
-    line('   如果 30 分钟内 cookie 没变化，脚本会【静默跳过】且不写日志，看起来就像"没抓到"。');
-    line('   想强制重试：跑 $prefs.setValueForKey(true,"jd_bypass_interval_check") 再打开京东 App。');
+    // ---------- 3. 缓存 / 同步锁 ----------
+    line('⚠️ 说明：持久化存储不能枚举，所以这里看不到 jd_cookie_cache_xxx / jd_cookie_syncing_xxx 的明细。');
+    line('   Cookie 没变化时脚本只打“Cookie 未变化”日志，不会访问青龙；Cookie 变化才会同步。');
 
     // ---------- 4. 青龙连通性 ----------
     if (qlUrl && clientId && clientSecret) {
@@ -101,8 +96,8 @@
     line('');
     line('🔎 脚本的触发条件（改一处就静默失效）：');
     line('   域名: api.m.jd.com');
-    line('   路径: /client.action?functionId=(getJDUserInfoUnion|queryJDUserInfo|myHomeV2|home|wareBusiness|basicConfig)');
-    line('   UA:   必须以 JD4iPhone 开头');
+    line('   路径: /client.action（functionId 已移到 POST body）');
+    line('   UA:   必须以 JD4iPhone 或 jdapp; 开头');
     line('   → QX「首页→最近请求」里搜 api.m.jd.com，点开任意一条看 URL 和请求头 User-Agent，');
     line('     如果 functionId 换了名字或 UA 前缀变了，就需要改 snippet/sgmodule 的正则。');
     line('   → QX「设置→重写→规则」里找到本规则，点它，能看到最近命中次数；显示 0 就说明规则没命中。');

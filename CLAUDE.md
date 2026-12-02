@@ -4,21 +4,22 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a Surge iOS proxy automation project that automatically captures JingDong (JD.com) cookies from the JD mobile app and syncs them to a Qinglong (青龙) automation panel. The project consists of:
+This is a personal fork (`Hurpods/jd_surge`) of a proxy automation project for Surge / Quantumult X / Stash. It captures JingDong (JD.com) cookies from the JD mobile app and syncs them to a Qinglong (青龙) automation panel. The project consists of:
 
 - **jd_cookie_sync.js**: Main script that intercepts JD API requests, extracts cookies, and syncs to Qinglong
-- **config_helper.js**: Configuration management and testing utility
+- **config_helper.js**: Configuration check utility
 - **jd_cookie_sync.sgmodule**: Surge module configuration for cookie interception
 - **config_panel.sgmodule**: Optional Surge panel UI for configuration management
+- **jd_cookie_sync.stoverride**: Stash YAML override (arguments form + MITM + script binding)
 
 ## Architecture
 
 ### Core Workflow
 
-1. **Cookie Capture**: Surge intercepts JD API requests (via MITM) matching pattern `^https?://api\.m\.jd\.com/client\.action\?functionId=(wareBusiness|basicConfig)`
+1. **Cookie Capture**: The proxy client intercepts JD API requests (via MITM) matching `^https?://api\.m\.jd\.com/client\.action` (path only — `functionId` moved into the POST body in 2026-09)
 2. **Cookie Extraction**: Extract `pt_key` and `pt_pin` from Cookie header
-3. **Cache Management**: Check if cookie needs updating based on time interval (default 30min) and cache
-4. **Qinglong Sync**: Authenticate with Qinglong API → Query existing env vars → Update/Add `JD_COOKIE` environment variable
+3. **Cache Management**: Compare the captured cookie with `jd_cookie_cache_{ptPin}`. Changed or missing cache → sync immediately; unchanged → log `Cookie 未变化，保持青龙现有值` and exit without contacting Qinglong.
+4. **Qinglong Sync**: Authenticate with Qinglong API → Query existing env vars → Add the new `JD_COOKIE` → Enable it (`PUT /open/envs/enable`) → Delete stale duplicates
 5. **Multi-Account Support**: Multiple JD accounts identified by `pt_pin`, all stored as `JD_COOKIE` (not numbered)
 
 ### Key Components
@@ -29,42 +30,43 @@ This is a Surge iOS proxy automation project that automatically captures JingDon
 - Used by both main script and config helper
 
 #### Configuration Management
-- **Storage**: Uses Surge's `$persistentStore` for persistence
-- **Keys**: `ql_url`, `ql_client_id`, `ql_client_secret`, `ql_update_interval`
-- **Cache Keys**: `jd_cookie_cache_{ptPin}`, `jd_cookie_last_update_{ptPin}`
+- **Storage**: Uses the proxy client's `$persistentStore` for persistence
+- **Keys**: `ql_url`, `ql_client_id`, `ql_client_secret`, `jd_strip_app_open`
+- **Cache Keys**: `jd_cookie_cache_{ptPin}`, `jd_cookie_syncing_{ptPin}`
+
+#### Stash Adaptation
+
+Stash treats overrides as YAML (`.stoverride`), not Surge's INI-style sections:
+
+- Config is declared with `arguments-version: 1` + `arguments` in `jd_cookie_sync.stoverride`; values are injected as a JSON string through `http.script[].argument` (`${args.name|json}`).
+- `getConfig()` prefers `$argument` values and mirrors them into `$persistentStore`, so `config_helper.js` can reuse them. Surge/QX never set `$argument` for the main script, so their path is unchanged.
+- Qinglong envs are enabled via `PUT /open/envs/enable` with a numeric ID array after adding; order is add → enable → delete old.
+- The trigger regex must stay identical across the sgmodule, snippet, and stoverride files.
 
 #### Qinglong API Integration
 - **Auth**: `/open/auth/token` with client credentials
 - **Query**: `/open/envs?searchValue=JD_COOKIE` to find existing cookies
-- **Update**: Delete old env var (using standard DELETE request) then add new one
-- **Add**: POST to `/open/envs` with array of env objects
+- **Update**: Add the new env, enable it, then delete old duplicates (add → enable → delete)
+- **Add**: POST to `/open/envs` with array of env objects; response `data` contains the created env(s) with `id`
+- **Enable**: PUT `/open/envs/enable` with an integer ID array (same shape as DELETE)
 
 ### Important Design Decisions
 
 1. **Unified Cookie Naming**: All accounts use `JD_COOKIE` (not `JD_COOKIE_2`, `JD_COOKIE_3`). Script finds duplicates by matching `pt_pin` in values
-2. **Update Strategy**: Updates are done via DELETE then ADD to ensure clean state without conflicts
-3. **Bypass Mechanism**: `jd_bypass_interval_check` flag allows immediate sync after cache clear (bypasses time interval)
-4. **Duplicate Handling**: Script detects and removes all duplicate entries for same `pt_pin` before adding updated cookie
+2. **Update Strategy**: Updates are ADD → ENABLE → DELETE so the account always has an enabled cookie and old rows are cleaned up
+3. **Duplicate Handling**: Script detects and removes all duplicate entries for same `pt_pin` before adding updated cookie
 
-## Development Commands
-
-### Testing Scripts Locally
-
-Since this runs in Surge iOS environment, direct testing requires:
-1. Surge iOS app with MITM configured
-2. Module installed from GitHub URL or local file
-3. View logs: Surge → Home → Recent Requests → Find `api.m.jd.com` requests
+## Configuration
 
 ### Configuration via Script Editor
 
-Test configuration setup in Surge → Tools → Scripts → Editor:
+Set configuration in Surge → Tools → Scripts → Editor:
 
 ```javascript
 // Set Qinglong credentials
 $persistentStore.write('http://192.168.1.100:5700', 'ql_url');
 $persistentStore.write('your_client_id', 'ql_client_id');
 $persistentStore.write('your_client_secret', 'ql_client_secret');
-$persistentStore.write('600', 'ql_update_interval'); // 10 minutes
 
 $done()
 ```
@@ -75,18 +77,17 @@ Clear configuration:
 $persistentStore.write('', 'ql_url');
 $persistentStore.write('', 'ql_client_id');
 $persistentStore.write('', 'ql_client_secret');
-$persistentStore.write('', 'ql_update_interval');
-$persistentStore.write('false', 'jd_bypass_interval_check');
 
 $done()
 ```
 
 ### Debugging
 
-Enable detailed logging by checking Surge logs during JD app usage. Look for:
-- `✅ 成功提取 Cookie` - Cookie extraction successful
-- `⏰ 距离上次更新未满` - Update skipped due to interval
-- `🔄 Cookie 值已变化` - Cookie changed, updating
+Enable detailed logging by checking proxy logs during JD app usage. Look for:
+- `➕ 首次同步` - No local cache yet
+- `⏭️ Cookie 未变化，保持青龙现有值` - Unchanged cookie skipped without contacting Qinglong
+- `🔄 Cookie 值已变化` - Cookie changed, syncing
+- `✅ 已启用环境变量` - Qinglong enable call succeeded
 - API request/response logs with `🔍` prefix
 
 ## Code Conventions
@@ -104,7 +105,7 @@ Enable detailed logging by checking Surge logs during JD app usage. Look for:
 ### Error Handling
 - Try-catch blocks around all API calls
 - Graceful degradation: return `{ success: false, message: error }` objects
-- User notifications via `$.notify()` for important errors
+- User notifications via `$.msg()` for important errors
 
 ### Configuration Validation
 - Always validate config completeness before API calls
@@ -113,10 +114,11 @@ Enable detailed logging by checking Surge logs during JD app usage. Look for:
 
 ## Important Constraints
 
-### Surge API Characteristics
-- **HTTP Methods Supported**: GET, POST, DELETE, PUT, PATCH, HEAD, OPTIONS are all natively supported
-- **No enumeration**: Can't list all persistent store keys, so cache clearing uses bypass flag
+### Proxy Client API Characteristics
+- **HTTP Methods**: Stash natively supports `$httpClient.get/post/put/delete/head/options/patch`. The shared `Env` adapter exposes `get`/`post`, and `Env.post()` dispatches on `opts.method`, so non-GET requests must put the real verb in `opts.method`.
+- **No enumeration**: Can't list all persistent store keys; the script only compares the per-account cookie cache and never needs to enumerate
 - **Async only for HTTP**: Synchronous operations use callbacks, HTTP operations use Promises
+- **Stash differences**: `$persistentStore.read` returns `undefined` for missing keys (Surge returns `null`); request scripts use `require-body` (not `requires-body`).
 
 ### Security Considerations
 - Cookie values contain authentication tokens (`pt_key`, `pt_pin`)
@@ -142,9 +144,41 @@ hostname = %APPEND% domain.com
 panel_name = script-name=script_name, title="Title", content="Content"
 ```
 
+### Stash Override Format (.stoverride)
+
+Stash overrides are YAML. Do not use the INI-style sections above:
+
+```yaml
+name: JD Cookie Sync to Qinglong
+arguments-version: 1
+arguments:
+  ql_url:
+    type: input
+    title: 青龙面板地址
+    required: true
+
+http:
+  mitm:
+    - api.m.jd.com
+  script:
+    - name: jd_cookie_sync
+      match: '^https?://api\.m\.jd\.com/client\.action'
+      type: request
+      require-body: false
+      timeout: 20
+      argument: '{"qlUrl":${args.ql_url|json}}'
+
+script-providers:
+  jd_cookie_sync:
+    url: https://raw.githubusercontent.com/Hurpods/jd_surge/main/jd_cookie_sync.js
+    interval: 86400
+```
+
+An `http.script[].name` must match a key under `script-providers`.
+
 ### Pattern Matching
-- Main script triggers on specific JD API `functionId` values: `wareBusiness`, `basicConfig`
-- Reduces unnecessary script executions while capturing most common JD app usage
+- Main script triggers on the `api.m.jd.com/client.action` path itself, because JD moved `functionId` from the URL query into the POST body in 2026-09
+- The script then filters by User-Agent (`JD4iPhone` / `jdapp;`) and Cookie presence, reducing unnecessary Qinglong calls
 
 ## Working with Qinglong API
 
@@ -202,7 +236,7 @@ panel_name = script-name=script_name, title="Title", content="Content"
 
 ## Git Workflow
 
-This is a public repository hosting Surge modules. Changes should:
-1. Test locally in Surge before committing
-2. Ensure GitHub raw URLs work (`https://raw.githubusercontent.com/conversun/jd_surge/main/{file}`)
-3. Module installations reference raw GitHub URLs, so main branch changes affect all users immediately
+This is a personal fork; changes are not synced back to the original project.
+
+1. Ensure GitHub raw URLs work (`https://raw.githubusercontent.com/Hurpods/jd_surge/main/{file}`)
+2. Module/override installations reference raw GitHub URLs, so changes on `main` take effect on the next refresh

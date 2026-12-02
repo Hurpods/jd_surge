@@ -11,8 +11,6 @@ const CONFIG_KEYS = {
     URL: 'ql_url',
     CLIENT_ID: 'ql_client_id',
     CLIENT_SECRET: 'ql_client_secret',
-    UPDATE_INTERVAL: 'ql_update_interval',
-    BYPASS_CHECK: 'jd_bypass_interval_check',
     STRIP_APP_OPEN: 'jd_strip_app_open'
 };
 
@@ -24,22 +22,76 @@ const JD_APP_UA_RE = /^(?:JD4iPhone|jdapp;)/i;
 // 京东 2026-09 起给 pt_key 加了 app_open 渠道前缀（app_openAAJqskN7...）
 const APP_OPEN_PREFIX = 'app_open';
 
-const DEFAULT_UPDATE_INTERVAL = 1800; // 默认30分钟
 const REQUEST_TIMEOUT = 6000;       // 单次请求超时，必须显著小于 sgmodule 的 timeout=20
 const SYNC_LOCK_TTL = 30000;        // 同步锁自动过期时间，需大于脚本最长存活时间
 
 // ============= 配置管理 =============
 
 /**
- * 从持久化存储读取配置
+ * 读取 Stash 覆写参数
+ *
+ * Stash 的 .stoverride 通过 script argument 注入 `$argument`（JSON 字符串），
+ * Surge / Quantumult X 不传这个变量。解析失败时返回 null，回落到持久化存储。
+ */
+function readArgumentConfig() {
+    if (typeof $argument === 'undefined' || !$argument) {
+        return null;
+    }
+
+    try {
+        const parsed = typeof $argument === 'string' ? JSON.parse($argument) : $argument;
+        return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (error) {
+        // 不打印 $argument 内容——其中包含 client_secret
+        $.log(`⚠️ 覆写参数解析失败，回落到持久化存储: ${error.message || error}`);
+        return null;
+    }
+}
+
+/**
+ * 把覆写参数镜像到持久化存储，供 config_helper / 诊断脚本复用
+ */
+function persistArgumentConfig(config) {
+    const entries = [
+        [CONFIG_KEYS.URL, config.qlUrl],
+        [CONFIG_KEYS.CLIENT_ID, config.clientId],
+        [CONFIG_KEYS.CLIENT_SECRET, config.clientSecret],
+        [CONFIG_KEYS.STRIP_APP_OPEN, config.stripAppOpen ? 'true' : 'false']
+    ];
+
+    for (const [key, value] of entries) {
+        if (value && $.getval(key) !== value) {
+            $.setval(value, key);
+        }
+    }
+}
+
+/**
+ * 读取配置：Stash 覆写参数优先，未提供时回落到持久化存储
  */
 function getConfig() {
-    return {
-        qlUrl: $.getval(CONFIG_KEYS.URL),
-        clientId: $.getval(CONFIG_KEYS.CLIENT_ID),
-        clientSecret: $.getval(CONFIG_KEYS.CLIENT_SECRET),
-        updateInterval: parseInt($.getval(CONFIG_KEYS.UPDATE_INTERVAL) || String(DEFAULT_UPDATE_INTERVAL))
+    const arg = readArgumentConfig();
+    const pick = (argValue, key) => {
+        if (argValue !== undefined && argValue !== null && argValue !== '') {
+            return String(argValue);
+        }
+        const stored = $.getval(key);
+        return stored === undefined || stored === null ? '' : String(stored);
     };
+
+    const config = {
+        qlUrl: pick(arg?.qlUrl, CONFIG_KEYS.URL).replace(/\/+$/, ''),
+        clientId: pick(arg?.clientId, CONFIG_KEYS.CLIENT_ID),
+        clientSecret: pick(arg?.clientSecret, CONFIG_KEYS.CLIENT_SECRET),
+        stripAppOpen: pick(arg?.stripAppOpen, CONFIG_KEYS.STRIP_APP_OPEN) === 'true'
+    };
+
+    if (arg) {
+        $.log('📋 配置来源: Stash 覆写参数');
+        persistArgumentConfig(config);
+    }
+
+    return config;
 }
 
 /**
@@ -73,7 +125,8 @@ function validateConfig(config) {
 /**
  * 从请求头提取并验证 Cookie
  */
-function extractCookie(headers) {
+function extractCookie(headers, config) {
+    const stripAppOpen = !!(config && config.stripAppOpen);
     const cookieHeader = headers['Cookie'] || headers['cookie'];
 
     if (!cookieHeader) {
@@ -100,7 +153,7 @@ function extractCookie(headers) {
 
     // 默认保留抓到的原值——那是京东服务器刚刚接受过的完整凭证。
     // 老签到脚本若只认 AAJ 开头的经典格式，置 jd_strip_app_open=true 去掉前缀。
-    if (ptKey.startsWith(APP_OPEN_PREFIX) && $.getval(CONFIG_KEYS.STRIP_APP_OPEN) === 'true') {
+    if (ptKey.startsWith(APP_OPEN_PREFIX) && stripAppOpen) {
         ptKey = ptKey.slice(APP_OPEN_PREFIX.length);
         if (ptKey.length < 10) {
             return { valid: false, message: 'Invalid cookie format' };
@@ -122,46 +175,35 @@ function extractCookie(headers) {
 function getCacheKeys(ptPin) {
     return {
         cookie: `jd_cookie_cache_${ptPin}`,
-        lastUpdate: `jd_cookie_last_update_${ptPin}`,
         lock: `jd_cookie_syncing_${ptPin}`
     };
 }
 
 /**
- * 检查是否需要更新（基于缓存和时间间隔）
+ * 判断是否需要同步：只看本地缓存的 Cookie 是否发生变化
  */
-function shouldUpdate(ptPin, currentCookie, config) {
-    const keys = getCacheKeys(ptPin);
-    const cachedCookie = $.getval(keys.cookie);
-    const lastUpdate = parseInt($.getval(keys.lastUpdate) || '0');
-    const bypassFlag = $.getval(CONFIG_KEYS.BYPASS_CHECK);
-    const now = Date.now();
+function shouldUpdate(ptPin, currentCookie) {
+    const cachedCookie = $.getval(getCacheKeys(ptPin).cookie);
 
-    if (bypassFlag === 'true') {
-        return { should: true, reason: 'bypass' };
+    if (!cachedCookie) {
+        $.log(`➕ 首次同步 [${ptPin}]`);
+        return { should: true, reason: 'first_sync' };
     }
 
-    // Cookie 值变化时立即更新
-    if (cachedCookie && cachedCookie !== currentCookie) {
+    if (cachedCookie !== currentCookie) {
+        $.log(`🔄 Cookie 值已变化，立即同步 [${ptPin}]`);
         return { should: true, reason: 'cookie_changed' };
     }
 
-    // 检查更新间隔
-    const intervalMs = config.updateInterval * 1000;
-    if (now - lastUpdate < intervalMs) {
-        return { should: false, reason: 'interval' };
-    }
-
-    return { should: true, reason: 'interval_expired' };
+    $.log(`⏭️ Cookie 未变化，保持青龙现有值 [${ptPin}]`);
+    return { should: false, reason: 'unchanged' };
 }
 
 /**
- * 更新缓存
+ * 更新缓存：只保存本次已同步的 Cookie 值
  */
 function updateCache(ptPin, cookie) {
-    const keys = getCacheKeys(ptPin);
-    $.setval(cookie, keys.cookie);
-    $.setval(String(Date.now()), keys.lastUpdate);
+    $.setval(cookie, getCacheKeys(ptPin).cookie);
 }
 
 /**
@@ -339,7 +381,8 @@ async function addEnv(config, token, name, value, remarks) {
         const body = await callQinglongApi(config, token, '/open/envs', { body: data });
 
         if (body.code === 200) {
-            return { success: true };
+            // data 通常是新建的环境变量数组（含 id），用于随后调用启用接口
+            return { success: true, data: body.data };
         }
 
         // 检查重复值错误
@@ -360,6 +403,91 @@ async function addEnv(config, token, name, value, remarks) {
 }
 
 // ============= 环境变量同步逻辑 =============
+
+/**
+ * 青龙环境变量 status：0 = 启用，1 = 禁用
+ * 老版本可能不返回 status，此时按未启用处理，调用一次启用接口。
+ */
+function isEnvEnabled(env) {
+    return Number(env.status) === 0;
+}
+
+/**
+ * 从新增响应中提取环境变量 ID
+ */
+function extractEnvIds(data) {
+    if (!data) {
+        return [];
+    }
+    const list = Array.isArray(data) ? data : [data];
+    return list.map(getEnvId).filter(id => id !== undefined && id !== null);
+}
+
+/**
+ * 启用青龙环境变量：PUT /open/envs/enable，body 为数字 ID 数组
+ */
+async function enableEnvs(config, token, envIds) {
+    const ids = envIds.map(Number).filter(Number.isFinite);
+    if (ids.length === 0) {
+        return { success: true };
+    }
+
+    try {
+        const body = await callQinglongApi(config, token, '/open/envs/enable', {
+            method: 'PUT',
+            body: ids
+        });
+
+        if (body.code === 200) {
+            $.log(`✅ 已启用环境变量 ID=${ids.join(',')}`);
+            return { success: true };
+        }
+
+        $.log(`⚠️ 启用环境变量失败 [${body.code}] (ID=${ids.join(',')}): ${body.message || 'Unknown error'}`);
+        return { success: false, message: body.message || 'Failed to enable env' };
+    } catch (error) {
+        $.log(`⚠️ 启用环境变量异常 (ID=${ids.join(',')}): ${error.message || error}`);
+        return { success: false, message: error.message || String(error) };
+    }
+}
+
+/**
+ * 新增环境变量并启用
+ *
+ * 启用失败时返回失败，让调用方保留旧变量：否则账号可能只剩一个禁用项。
+ */
+async function addAndEnableEnv(config, token, cookie, ptPin) {
+    const addResult = await addEnv(config, token, 'JD_COOKIE', cookie, `Account: ${ptPin}`);
+
+    if (!addResult.success || addResult.isDuplicate) {
+        return addResult;
+    }
+
+    let ids = extractEnvIds(addResult.data);
+
+    // 老版本青龙的 POST 响应可能不带 data，回查一次拿新变量 ID
+    if (ids.length === 0) {
+        const envListResult = await getEnvList(config, token);
+        if (envListResult.success) {
+            ids = findMatchingEnvs(envListResult.data, ptPin)
+                .filter(env => env.value === cookie)
+                .map(getEnvId)
+                .filter(id => id !== undefined && id !== null);
+        }
+    }
+
+    if (ids.length === 0) {
+        $.log(`⚠️ 新增成功但未找到环境变量 ID，跳过启用 [${ptPin}]`);
+        return addResult;
+    }
+
+    const enableResult = await enableEnvs(config, token, ids);
+    if (!enableResult.success) {
+        return enableResult;
+    }
+
+    return addResult;
+}
 
 /**
  * 从环境变量中提取 pt_pin
@@ -420,25 +548,30 @@ async function deleteAllEnvs(config, token, envs) {
 async function handleExistingEnvs(config, token, existingEnvs, cookie, ptPin) {
     const exactMatch = existingEnvs.find(env => env.value === cookie);
 
-    // 只有一个且值相同，无需操作
-    if (exactMatch && existingEnvs.length === 1) {
-        return { success: true, noChange: true };
-    }
-
-    // 有值相同的但存在重复，清理多余的
     if (exactMatch) {
-        $.log(`🧹 清理 ${existingEnvs.length - 1} 个重复环境变量 [${ptPin}]`);
-        await deleteEnvsExcept(config, token, existingEnvs, getEnvId(exactMatch));
+        // 值已经是目标值；如果这条变量被禁用，先启用，再清理重复
+        if (!isEnvEnabled(exactMatch)) {
+            const enableResult = await enableEnvs(config, token, [getEnvId(exactMatch)]);
+            if (!enableResult.success) {
+                return enableResult;
+            }
+        }
+
+        if (existingEnvs.length > 1) {
+            $.log(`🧹 清理 ${existingEnvs.length - 1} 个重复环境变量 [${ptPin}]`);
+            await deleteEnvsExcept(config, token, existingEnvs, getEnvId(exactMatch));
+        }
+
         return { success: true, noChange: true };
     }
 
-    // 没有值匹配：先新增再删除旧的
+    // 没有值匹配：先新增并启用，再删除旧的
     // 顺序不可颠倒——先删后加时，脚本若在两步之间被终止会导致 JD_COOKIE 彻底丢失
     $.log(`🔄 Cookie 已变化，更新中 [${ptPin}]`);
-    const addResult = await addEnv(config, token, 'JD_COOKIE', cookie, `Account: ${ptPin}`);
+    const addResult = await addAndEnableEnv(config, token, cookie, ptPin);
 
     if (!addResult.success) {
-        $.log(`⚠️ 新增失败，保留旧环境变量等待重试 [${ptPin}]`);
+        $.log(`⚠️ 新增或启用失败，保留旧环境变量等待重试 [${ptPin}]`);
         return addResult;
     }
 
@@ -453,22 +586,11 @@ async function handleExistingEnvs(config, token, existingEnvs, cookie, ptPin) {
 }
 
 /**
- * 清除绕过检查标志
- */
-function clearBypassFlag() {
-    if ($.getval(CONFIG_KEYS.BYPASS_CHECK) === 'true') {
-        $.setval('false', CONFIG_KEYS.BYPASS_CHECK);
-    }
-}
-
-/**
  * 同步 Cookie 到青龙
  */
-async function syncToQinglong(cookie, ptPin) {
-    const config = getConfig();
-
-    // 检查是否需要更新
-    const updateCheck = shouldUpdate(ptPin, cookie, config);
+async function syncToQinglong(cookie, ptPin, config = getConfig()) {
+    // Cookie 没变化时直接跳过，保持青龙现有值
+    const updateCheck = shouldUpdate(ptPin, cookie);
     if (!updateCheck.should) {
         return;
     }
@@ -509,12 +631,11 @@ async function syncToQinglong(cookie, ptPin) {
             result = await handleExistingEnvs(config, tokenResult.token, existingEnvs, cookie, ptPin);
         } else {
             $.log(`➕ 新增账号 [${ptPin}]`);
-            result = await addEnv(config, tokenResult.token, 'JD_COOKIE', cookie, `Account: ${ptPin}`);
+            result = await addAndEnableEnv(config, tokenResult.token, cookie, ptPin);
         }
 
         if (result.success) {
             updateCache(ptPin, cookie);
-            clearBypassFlag();
             if (result.noChange) {
                 $.log(`⏭️ 无需更新 [${ptPin}]`);
             } else if (result.isDuplicate) {
@@ -546,16 +667,22 @@ async function syncToQinglong(cookie, ptPin) {
             return;
         }
 
+        // Stash 覆写参数在 UA 过滤之后读取：非京东 App 请求不会白白解析配置
+        const config = getConfig();
+
         // 提取并验证 Cookie
-        const cookieResult = extractCookie(headers);
+        const cookieResult = extractCookie(headers, config);
 
         if (!cookieResult.valid) {
+            // 只记原因与 functionId，不打印完整 URL / Cookie，避免泄漏凭证
+            const functionId = ($request.url?.match(/[?&]functionId=([^&]+)/) || [])[1] || 'body';
+            $.log(`⏭️ 跳过: ${cookieResult.message} (functionId=${functionId})`);
             $.done({});
             return;
         }
 
         // 同步到青龙
-        await syncToQinglong(cookieResult.cookie, cookieResult.ptPin);
+        await syncToQinglong(cookieResult.cookie, cookieResult.ptPin, config);
 
     } catch (error) {
         $.log(`❌ 脚本执行异常: ${error.message || error}`);

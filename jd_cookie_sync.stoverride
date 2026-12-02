@@ -1,0 +1,65 @@
+# JD Cookie Sync to Qinglong
+# Stash 覆写文件（Stash 使用 YAML，不是 Surge 的 INI 段格式）
+# https://github.com/Hurpods/jd_surge
+#
+# 安装：Stash -> 配置 -> 覆写 -> 添加覆写，粘贴：
+# https://raw.githubusercontent.com/Hurpods/jd_surge/main/jd_cookie_sync.stoverride
+#
+# 安装时 Stash 会弹出参数表单，填写青龙地址、Client ID、Client Secret 即可，
+# 无需像 Surge 那样手动执行脚本写 $persistentStore。
+
+name: JD Cookie Sync to Qinglong
+desc: 自动抓取京东 App Cookie 并同步到青龙面板
+author: Hurpods
+homepage: https://github.com/Hurpods/jd_surge
+icon: cart
+version: 1.0.0
+
+# ============= 覆写参数 =============
+# Stash 会把下面几项渲染成表单，并通过 $argument（JSON 字符串）传给主脚本。
+
+arguments-version: 1
+arguments:
+  ql_url:
+    type: input
+    title: 青龙面板地址
+    description: '例如 http://192.168.1.100:5700'
+    required: true
+  ql_client_id:
+    type: input
+    title: Client ID
+    description: 青龙「系统设置 -> 应用设置」中创建
+    required: true
+  ql_client_secret:
+    type: input
+    title: Client Secret
+    required: true
+  strip_app_open:
+    type: switch
+    title: 去掉 pt_key 的 app_open 前缀
+    description: 仅当下游签到脚本只认 AAJ 开头的旧格式时开启
+    default: false
+
+http:
+  # 只有 api.m.jd.com 的 HTTPS 请求需要解密
+  mitm:
+    - api.m.jd.com
+
+  script:
+    # 京东 2026-09 起把 functionId 从 URL 挪进了 POST 请求体，URL 只剩
+    # /client.action?，所以匹配路径本身，由脚本内部用 UA + Cookie 二次过滤。
+    # 这条正则必须与 jd_cookie_sync.sgmodule / jd_cookie_sync.snippet 保持一致。
+    - name: jd_cookie_sync
+      match: '^https?://api\.m\.jd\.com/client\.action'
+      type: request
+      require-body: false
+      timeout: 20
+      # 覆写参数以 JSON 注入脚本；|json 负责给字符串加引号并转义
+      argument: '{"qlUrl":${args.ql_url|json},"clientId":${args.ql_client_id|json},"clientSecret":${args.ql_client_secret|json},"stripAppOpen":${args.strip_app_open|json}}'
+
+# ============= 脚本来源 =============
+# 每小时检查一次脚本更新；provider 名字用于 Stash 的脚本缓存，保持稳定即可。
+script-providers:
+  jd_cookie_sync:
+    url: https://raw.githubusercontent.com/Hurpods/jd_surge/main/jd_cookie_sync.js
+    interval: 3600

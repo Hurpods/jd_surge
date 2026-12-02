@@ -1,50 +1,60 @@
-# JD Cookie Sync for Surge
+# JD Cookie Sync for Surge / Quantumult X / Stash
 
-自动抓取京东 APP 的 Cookie 并同步到青龙面板，实现京东 Cookie 的自动化管理。
+自动抓取京东 APP 的 Cookie 并同步到青龙面板，实现京东 Cookie 的自动化管理。支持 Surge、Quantumult X 与 Stash。
+
+> 这是 `Hurpods/jd_surge` 个人 fork，仅自用，不保证与原始项目同步。
 
 ## ✨ 功能特性
 
 - 🚀 **自动抓取** - 打开京东 APP 自动抓取最新 Cookie
-- 🔄 **智能同步** - 自动同步到青龙面板环境变量
-- ⏰ **防重复更新** - 默认 30 分钟更新间隔，避免频繁同步
+- 🔄 **智能同步** - 自动同步到青龙面板环境变量，并调用启用接口确保变量处于启用状态
+- 🧠 **按需同步** - Cookie 未变化时只打日志，不访问青龙；变化才写入并启用
 - 👥 **多账号支持** - 自动识别并管理多个京东账号
-- 🔐 **安全可靠** - Cookie 本地缓存，敏感信息加密存储
+- 🔐 **安全可靠** - Cookie 本地缓存，敏感信息仅保存在你的设备和青龙面板中
 
 ## 📋 前置要求
 
-- iOS 设备已安装 [Surge](https://nssurge.com/)
+- iOS 设备已安装 [Surge](https://nssurge.com/) / [Quantumult X](https://apps.apple.com/app/quantumult-x/id1443988620) / [Stash](https://stash.wiki/)
 - 已部署 [青龙面板](https://github.com/whyour/qinglong)
-- Surge 已配置 MITM 证书
+- 代理工具已配置并信任 MITM 证书
 
 ## 🚀 安装步骤
 
-### 1. 安装 Module
+### 1. 安装模块 / 覆写
 
-#### 安装主模块（必选）
+#### 安装主配置（必选）
 
-在 Surge 中添加以下模块：
+**Surge**：在 Surge 中添加以下模块：
 
 ```
-https://raw.githubusercontent.com/conversun/jd_surge/main/jd_cookie_sync.sgmodule
+https://raw.githubusercontent.com/Hurpods/jd_surge/main/jd_cookie_sync.sgmodule
 ```
 
-在 Quantumult X 的 `[rewrite_remote]` 中添加以下 snippet：
+**Quantumult X**：在 `[rewrite_remote]` 中添加以下 snippet：
 
 ```
 [rewrite_remote]
 
-https://raw.githubusercontent.com/conversun/jd_surge/main/jd_cookie_sync.snippet, tag=自动同步京东cookie(qinglong), update-interval=86400, enabled=true
+https://raw.githubusercontent.com/Hurpods/jd_surge/main/jd_cookie_sync.snippet, tag=自动同步京东cookie(qinglong), update-interval=86400, enabled=true
 ```
+
+**Stash**：在 Stash → 配置 → 覆写 → 添加覆写，填入：
+
+```
+https://raw.githubusercontent.com/Hurpods/jd_surge/main/jd_cookie_sync.stoverride
+```
+
+Stash 安装时会弹出参数表单，直接填写青龙地址、Client ID、Client Secret 即可，无需手动执行脚本写存储（详见下一步）。
 
 #### 安装配置面板（可选）
 
-如需在 Surge 面板中查看配置状态，可安装配置面板模块：
+**Surge**：如需在 Surge 面板中查看配置状态，可安装配置面板模块：
 
 ```
-https://raw.githubusercontent.com/conversun/jd_surge/main/config_panel.sgmodule
+https://raw.githubusercontent.com/Hurpods/jd_surge/main/config_panel.sgmodule
 ```
 
-如需在 Quantumult X 面板中查看配置状态，可在`[task_local]`中添加：
+**Quantumult X**：在 `[task_local]` 中添加：
 
 ```
 [task_local]
@@ -53,15 +63,15 @@ https://raw.githubusercontent.com/conversun/jd_surge/main/config_panel.sgmodule
 #如需定时执行，可在设置好时间后，将enabled设置为true
 
 #查看配置信息和状态
-0 0 * * * https://raw.githubusercontent.com/conversun/jd_surge/refs/heads/main/Scripts/QuantumultX/smart_check.js, tag=smart-check, enabled=false
-# 点击后不会立即清理，需重新启动JD自动替换
-0 0 * * * https://raw.githubusercontent.com/conversun/jd_surge/refs/heads/main/Scripts/QuantumultX/clear_cache.js, tag=清理Cookie缓存, enabled=false
-# [!慎点!] 删除青龙相关配置参数(ql_url、ql_client_id、ql_client_secret、ql_update_interval等)，清理后需重新配置
-0 0 * * * https://raw.githubusercontent.com/conversun/jd_surge/refs/heads/main/Scripts/QuantumultX/clear.js, tag=清理青龙配置参数, enabled=false
+0 0 * * * https://raw.githubusercontent.com/Hurpods/jd_surge/refs/heads/main/Scripts/QuantumultX/smart_check.js, tag=smart-check, enabled=false
+# [!慎点!] 删除青龙相关配置参数(ql_url、ql_client_id、ql_client_secret)，清理后需重新配置
+0 0 * * * https://raw.githubusercontent.com/Hurpods/jd_surge/refs/heads/main/Scripts/QuantumultX/clear.js, tag=清理青龙配置参数, enabled=false
 
 ```
 
 ### 2. 配置青龙面板信息
+
+#### Surge / Quantumult X
 
 在 Surge App 中：
 
@@ -97,6 +107,15 @@ $prefs.setValueForKey('xyz789', 'ql_client_secret');
 $done()
 ```
 
+#### Stash
+
+无需手写代码：安装 `jd_cookie_sync.stoverride` 时填写参数即可。之后可在 **Stash → 配置 → 覆写 → JD Cookie Sync → 参数** 中修改：
+
+- `ql_url`: 青龙面板地址
+- `ql_client_id` / `ql_client_secret`: 青龙应用凭证
+- `strip_app_open`: 是否去掉 `pt_key` 的 `app_open` 前缀
+
+主脚本首次运行后会把覆写参数镜像到 `$persistentStore`。
 
 **参数说明：**
 
@@ -127,24 +146,6 @@ $done()
 
 ## ⚙️ 可选配置
 
-### 自定义更新间隔
-
-默认更新间隔为 30 分钟（1800 秒），可自定义：
-
-```javascript
-// Surge
-// 设置为 10 分钟（600 秒）
-$persistentStore.write('600', 'ql_update_interval');
-
-$done()
-
-// Quantumult X
-// 设置为 10 分钟（600 秒）
-$prefs.setValueForKey('600', 'ql_update_interval');
-
-$done()
-```
-
 ### 去掉 pt_key 的 app_open 前缀（可选）
 
 2026-09 起京东给 `pt_key` 加了 `app_open` 渠道前缀（`pt_key=app_openAAJqskN7...`）。
@@ -165,6 +166,8 @@ $prefs.setValueForKey('true', 'jd_strip_app_open');
 $done()
 ```
 
+Stash 用户把覆写参数里的 `strip_app_open` 开关打开即可。
+
 ### 清除配置
 
 如需清除所有配置：
@@ -174,7 +177,6 @@ $done()
 $persistentStore.write('', 'ql_url');
 $persistentStore.write('', 'ql_client_id');
 $persistentStore.write('', 'ql_client_secret');
-$persistentStore.write('', 'ql_update_interval');
 
 $done()
 
@@ -182,10 +184,11 @@ $done()
 $prefs.setValueForKey('', 'ql_url');
 $prefs.setValueForKey('', 'ql_client_id');
 $prefs.setValueForKey('', 'ql_client_secret');
-$prefs.setValueForKey('', 'ql_update_interval');
 
 $done()
 ```
+
+Stash 用户删除对应覆写即可；覆写仍启用时，参数会持续覆盖持久化存储中的旧值。
 
 ## 📱 使用配置面板（可选）
 
@@ -193,7 +196,7 @@ $done()
 
 - **查看配置状态** - 显示当前配置信息
 - **配置向导** - 查看配置步骤说明
-- **测试连接** - 测试青龙面板连接是否正常
+- **检查连接** - 检查青龙面板连接是否正常
 
 ## 🔍 常见问题
 
@@ -201,21 +204,26 @@ $done()
 
 按顺序排查：
 
-1. **规则有没有命中** —— 这是最重要的一步。QX 打开 **设置 → 重写 → 规则**，点开 `自动同步京东cookie(qinglong)`，看命中数。命中数为 0 说明请求根本没进来，跟青龙配置无关。
+1. **规则有没有命中** —— 这是最重要的一步。QX 打开 **设置 → 重写 → 规则**，点开 `自动同步京东cookie(qinglong)`，看命中数。命中数为 0 说明请求根本没进来，跟青龙配置无关。Stash 没有命中计数，直接看脚本日志里有没有 `[JD Cookie Sync]` 的输出。
 2. **改写脚本能不能下载下来** —— 本仓库的脚本通过 `raw.githubusercontent.com` 远程加载。网络不通或该域名不可达时，规则会静默失效且没有任何报错。可以先把 `jd_cookie_sync.js` 另存为本地文件，改写规则改用本地路径验证。
-3. **是否真的抓到了 Cookie 但被节流跳过了** —— 默认 30 分钟内不重复同步，脚本在这种情况下会**直接退出、不打任何日志**。想立即强制同步一次，设置一个绕过标志后重新打开京东 App：
-   ```javascript
-   $prefs.setValueForKey(true, 'jd_bypass_interval_check');  $done()
-   ```
-4. **配置是否写进了正确的存储** —— QX 用的是 `$prefs`，Surge 用的是 `$persistentStore`，两者互不相通。配错地方会导致脚本读不到 `ql_url`。
-5. 确认已启用 MITM 并信任证书，否则 `api.m.jd.com` 的 HTTPS 请求不会被解密拦截。
-6. 查看 Surge/QX 日志中是否有错误信息。
+3. **Cookie 是否真的变化了** —— 脚本只在 Cookie 值变化时同步；没变化时只打一行 `Cookie 未变化，保持青龙现有值`，不会访问青龙。这是正常行为。如果青龙里的值被手动删除或修改，重新登录京东、或等 Cookie 自然变化后才会再次写入。
+4. **配置是否写进了正确的存储** —— QX 用的是 `$prefs`，Surge 用的是 `$persistentStore`，两者互不相通。配错地方会导致脚本读不到 `ql_url`。Stash 默认使用覆写参数，脚本会把它镜像到 `$persistentStore`。
+5. 确认已启用 MITM 并信任证书，否则 `api.m.jd.com` 的 HTTPS 请求不会被解密拦截。Stash 需要在「MitM」中信任证书并启用 `http.mitm`（覆写已自动添加）。
+6. 查看 Surge / QX / Stash 日志中是否有错误信息。
 
 > 💡 如果不想逐条排查，可以把仓库里的 `diag_qx.js` 在 QX「设置 → HTTP 请求 → 编辑器」里直接运行，它会一次性检查脚本能否下载、青龙地址能否连通、当前配置是否完整，并用通知回报结果。
 
 ### Cookie 多久更新一次？
 
-默认 30 分钟内不会重复同步相同账号，可通过 `ql_update_interval` 自定义。
+没有固定周期。京东 App 发来的 Cookie 值一旦变化，下一次匹配请求就会立即同步；值没变化时脚本只打日志，不会重复写入青龙。
+
+### 什么时候会收到「同步成功」通知？
+
+只有脚本真正向青龙新增了一条 `JD_COOKIE` 并启用成功时才会发送通知（首次同步，或 Cookie 发生变化）。以下情况不会发送“同步成功”：
+
+- Cookie 与上次成功同步的值相同（脚本直接跳过）
+- 青龙里已存在完全相同的 Cookie 值（无需更新）
+- 新增或启用失败时会发送「同步失败」通知
 
 ### 支持多账号吗？
 
@@ -223,14 +231,16 @@ $done()
 
 ### 如何查看同步日志？
 
-在 Surge 中：**首页** → **最近请求** → 找到 `api.m.jd.com` 的请求 → 查看日志。
+- **Surge**：**首页** → **最近请求** → 找到 `api.m.jd.com` 的请求 → 查看日志
+- **Quantumult X**：**设置 → 重写 → 规则** 或 **设置 → HTTP 请求 → 日志**
+- **Stash**：**日志 → 脚本日志**，搜索 `[JD Cookie Sync]`
 
 ## 🛡️ 隐私与安全
 
-- Cookie 仅存储在本地 Surge 持久化存储和您的青龙面板中
+- Cookie 仅存储在本地代理工具的持久化存储（Surge / Stash 的 `$persistentStore`、QX 的 `$prefs`）和您的青龙面板中
 - 不会上传到任何第三方服务器
 - 建议使用 HTTPS 连接青龙面板
-- 定期检查并更新 Cookie
+- 定期确认 Cookie 仍然有效
 
 ## 📄 License
 
@@ -242,5 +252,5 @@ MIT License
 
 ---
 
-如有问题或建议，欢迎提交 Issue 或 Pull Request。
+个人自用 fork，不处理 Issue / Pull Request。
 
